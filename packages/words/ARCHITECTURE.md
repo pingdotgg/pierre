@@ -160,7 +160,8 @@ formula in one pass, as TeX's appendix G does:
   glyph, list, rule, path, text, or space. The SVG writer walks the boxes once.
 - Glyphs print as Unicode math alphanumerics, each at its own position, so the
   system math font draws them. Delimiters that must grow, radicals, braces, and
-  wide accents are SVG paths.
+  wide accents are SVG paths, and so are display integrals: STIX Two Math's
+  display outline has no code point, so its path is in `math.wat`.
 - Glyph metrics and layout constants come from the MATH table of STIX Two Math
   (`scripts/gen-math-metrics.py`). The commands are in `tables/math.txt`; the
   build front-codes them into the node area, and the first formula unpacks them
