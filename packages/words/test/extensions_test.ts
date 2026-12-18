@@ -309,6 +309,17 @@ void test('math layout covers common constructs', () => {
     svg('\\int\\displaylimits_a^b').replace(/aria-label="[^"]*"/, ''),
     svg('\\int\\limits_a^b').replace(/aria-label="[^"]*"/, '')
   );
+  // display integrals draw the font's display outline, once per sign;
+  // inline ones keep the text glyph
+  assert.equal(svg('\\iint').match(/<path transform="matrix\(/g)?.length, 2);
+  assert.match(
+    svg('\\oint'),
+    /<path transform="matrix\(1000e-3 0 0 -1000e-3 0 0\)" d="M25 285/
+  );
+  assert.match(
+    html('$\\int$', { math: true }),
+    /<text x="0" y="-?\d+">∫<\/text>/
+  );
   // \boxed sets its argument in display style, even inline
   assert.doesNotMatch(
     html('$\\boxed{\\frac{a}{b}}$', { math: true }),

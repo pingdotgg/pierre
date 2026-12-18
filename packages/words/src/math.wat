@@ -1270,6 +1270,26 @@
     (call $m.setBox (local.get $n) (call $m.sc (local.get $w)) (call $m.sc (local.get $h)) (call $m.sc (local.get $d)))
     (local.get $n))
 
+  ;; ∫, ∬, ∭ and ∮ in display style, as a path (shape 37) of STIX Two Math's
+  ;; display integral (uni222B.dsp, uni222E.dsp). No code point reaches that
+  ;; glyph, and the text glyph scaled up is too short and too wide. The font
+  ;; draws ∬ and ∭ as ∫ repeated 457 units apart. Its own baseline already
+  ;; centers the glyph on the axis.
+  (func $m.displayIntegral (param $cp i32) (result i32)
+    (local $n i32)
+    (local $w i32)
+    (local.set $w (select (i32.const 1007)
+      (i32.add (i32.const 575) (i32.mul (i32.sub (local.get $cp) (i32.const 0x222a)) (i32.const 457)))
+      (i32.eq (local.get $cp) (i32.const 0x222e))))
+    (local.set $n (call $m.node (i32.const $NK.path)))
+    (i32.store offset=$N.a (call $m.nAt (local.get $n)) (i32.const 37))
+    (i32.store offset=$N.e (call $m.nAt (local.get $n)) (local.get $cp))
+    ;; the italic correction widens the operator; a subscript tucks under it
+    (call $m.setBox (local.get $n) (call $m.sc (i32.add (local.get $w) (i32.const 540)))
+      (call $m.sc (i32.const 1429)) (call $m.sc (i32.const 917)))
+    (i32.store offset=$N.ic (call $m.nAt (local.get $n)) (call $m.sc (i32.const 540)))
+    (local.get $n))
+
   ;; A big operator: in display style the text glyph grows to the display
   ;; size (integrals to the font's minimum display height), centered on the axis.
   (func $m.bigOp (param $cp i32) (result i32)
@@ -1277,6 +1297,9 @@
     (local $g i32)
     (local $l i32)
     (local $half i32)
+    (if (i32.and (i32.eqz (i32.and (global.get $mStyle) (i32.const 3)))
+          (i32.le_u (i32.sub (local.get $cp) (i32.const 0x222b)) (i32.const 3)))
+      (then (return (call $m.displayIntegral (local.get $cp)))))
     (local.set $g (call $m.glyph (local.get $cp) (i32.const 1)))
     (local.set $f (i32.const 1000))
     (if (i32.eqz (i32.and (global.get $mStyle) (i32.const 3)))
@@ -2761,13 +2784,13 @@
         (out.str "<g transform=\22matrix(-1 0 0 1 ")
         (call $m.outInt (i32.add (i32.shl (local.get $x) (i32.const 1)) (local.get $w)))
         (out.str " 0)\22>")))
-    (block $drawn
+    (block $drawn (block $s37
       (block $s32 (block $s31 (block $s30 (block $s28 (block $s27
       (block $s24 (block $s23 (block $s11 (block $s10 (block $s9 (block $s6
       (block $s5 (block $s4 (block $s3 (block $s2 (block $s1
         (br_table $drawn $s1 $s2 $s3 $s4 $s5 $s6 $s2 $s2 $s9 $s10 $s11 $drawn $drawn $drawn $drawn
           $drawn $drawn $drawn $drawn $drawn $drawn $drawn $s23 $s24 $s31 $drawn $s27 $s28 $drawn $s30 $s31 $s32
-          $s27 $s28 $s27 $s28 $drawn
+          $s27 $s28 $s27 $s28 $s37 $drawn
           (local.get $shape)))
         ;; parenthesis: two curves, thick in the middle
         (local.set $ax (i32.sub (i32.add (local.get $x) (local.get $w)) (i32.div_s (local.get $w) (i32.const 6))))
@@ -3001,7 +3024,30 @@
       (global.set $out (i32.sub (global.get $out) (i32.const 2)))
       (call $m.pt (i32.const "H") (i32.add (local.get $x) (i32.shr_s (local.get $e) (i32.const 1))) (i32.const 0))
       (global.set $out (i32.sub (global.get $out) (i32.const 2)))
-      (out.str "Z\22/>"))
+      (out.str "Z\22/>")
+      (br $drawn))
+      ;; display integral (see $m.displayIntegral): the font's outline in font
+      ;; units, flipped upright, once per integral sign
+      (local.set $k (select (i32.const 1) (i32.sub (local.get $e) (i32.const 0x222a))
+        (i32.eq (local.get $e) (i32.const 0x222e))))
+      (local.set $i (i32.const 0))
+      (loop $sign
+        (out.str "<path transform=\22matrix(")
+        (call $outNum (local.get $s))
+        (out.str "e-3 0 0 -")
+        (call $outNum (local.get $s))
+        (out.str "e-3 ")
+        (call $m.outInt (i32.add (local.get $x)
+          (i32.div_s (i32.mul (i32.mul (local.get $i) (i32.const 457)) (local.get $s)) (i32.const 1000))))
+        (out.str " ")
+        (call $m.outInt (local.get $y))
+        (out.str ")\22 d=\22")
+        (if (i32.eq (local.get $e) (i32.const 0x222e))
+          (then (out.str "M25 285C25 41 165 -136 380 -181C329 -596 274 -868 144 -868C124 -868 115 -861 115 -861V-855C128 -835 139 -812 139 -783C139 -749 123 -727 93 -727C56 -727 25 -757 25 -816C25 -868 60 -917 143 -917C312 -917 417 -663 495 -193C766 -192 982 1 982 285C982 531 825 708 606 751C644 1088 696 1378 814 1378C837 1378 848 1371 848 1371V1365C826 1346 815 1324 815 1297C815 1264 832 1247 858 1247C891 1247 932 1273 932 1334C932 1398 888 1429 828 1429C648 1429 556 1126 496 761C228 758 25 566 25 285ZM559 290C573 416 585 551 599 682C781 641 904 487 904 281C904 44 738 -118 506 -124C525 0 543 138 559 290ZM103 281C103 519 259 686 486 692C465 550 447 402 431 259L389 -112C215 -67 103 89 103 281Z"))
+          (else (out.str "M873 1365C851 1346 840 1324 840 1297C840 1264 857 1247 883 1247C916 1247 957 1273 957 1334C957 1398 913 1429 853 1429C594 1429 518 800 456 259C382 -395 341 -868 169 -868C149 -868 140 -861 140 -861V-855C153 -835 164 -812 164 -783C164 -749 148 -727 118 -727C81 -727 50 -757 50 -816C50 -868 85 -917 168 -917C388 -917 500 -488 584 290C636 769 669 1378 839 1378C862 1378 873 1371 873 1371Z")))
+        (out.str "\22/>")
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br_if $sign (i32.lt_s (local.get $i) (local.get $k)))))
     (if (local.get $m) (then (out.str "</g>"))))
 
   (func $m.rect (param $x i32) (param $y i32) (param $w i32) (param $h i32)
