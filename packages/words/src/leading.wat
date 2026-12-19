@@ -18,6 +18,9 @@
   (global $lwActive (mut i32) (i32.const 0))
   ;; the paragraph being rendered, or 0
   (global $lwRec (mut i32) (i32.const 0))
+  ;; cached cursor for in-order $lwSource lookups within the current paragraph
+  (global $lwSrcLine (mut i32) (i32.const 0))
+  (global $lwSrcStart (mut i32) (i32.const 0))
   ;; the last container opener rendered
   (global $lwOpener (mut i32) (i32.const 0))
   ;; container-end cursor: offset, column, and whether the byte at the offset
@@ -310,13 +313,20 @@
     (if (i32.lt_u (global.get $contentBase) (global.get $eof))
       (then (return (i32.add (global.get $contentBase) (local.get $p)))))
     (local.set $n (i32.load offset=$R.nLines (global.get $lwRec)))
+    (if (i32.ge_u (local.get $p) (global.get $lwSrcStart))
+      (then
+        (local.set $i (global.get $lwSrcLine))
+        (local.set $start (global.get $lwSrcStart))))
     (loop $l
       (local.set $line (call $lineAt (global.get $lwRec) (local.get $i)))
       (local.set $len (i32.sub (call $lineEndOf (local.get $line)) (call $lineBeg (local.get $line))))
       (if (i32.or (i32.le_u (local.get $p) (i32.add (local.get $start) (local.get $len)))
             (i32.ge_u (i32.add (local.get $i) (i32.const 1)) (local.get $n)))
-        (then (return (i32.add (call $lineBeg (local.get $line))
-          (i32.sub (local.get $p) (local.get $start))))))
+        (then
+          (global.set $lwSrcLine (local.get $i))
+          (global.set $lwSrcStart (local.get $start))
+          (return (i32.add (call $lineBeg (local.get $line))
+            (i32.sub (local.get $p) (local.get $start))))))
       (local.set $start (i32.add (local.get $start) (i32.add (local.get $len) (i32.const 1))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $l))
@@ -414,6 +424,8 @@
     (global.set $lwRec (i32.const 0))
     (if (i32.ne (i32.load8_u (local.get $r)) (enum.get $Blk.p)) (then (return)))
     (global.set $lwRec (local.get $r))
+    (global.set $lwSrcLine (i32.const 0))
+    (global.set $lwSrcStart (i32.const 0))
     (if (i32.eqz (local.get $literal))
       (then
         (block $done
