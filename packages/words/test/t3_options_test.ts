@@ -704,3 +704,20 @@ void test('autolinkBoundaries keeps trailing _/~ and stops at CJK/Arabic punctua
     `<p>See ${link('https://x.com/dimasike_')}</p>\n`
   );
 });
+
+void test('failed TeX searches stop at code and stay local to each closer and paragraph', () => {
+  const md = 'a \\( \\( \\[x\\] `code` \\(y\\) \\[ \\[ \\(z\\)\n\nb \\[w\\]';
+  const result = html(md, { math: true, texDelimiters: true });
+  assert.deepEqual(
+    [...result.matchAll(/<svg [^>]*?aria-label="([^"]*)"/g)].map((m) => m[1]),
+    ['x', 'y', 'z', 'w']
+  );
+});
+
+void test('failed TeX escapes can enter and leave a drive path', () => {
+  const options = { math: true, texDelimiters: true, windowsPaths: true };
+  assert.equal(
+    html('a\\(\\(C:\\(\\[ b\\(\\[ D:\\(\\(', options),
+    '<p>a((C:\\(\\[ b([ D:\\(\\(</p>\n'
+  );
+});
