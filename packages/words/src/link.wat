@@ -215,14 +215,29 @@
   ;; clears and reads this.
   (global $linkDestAtEnd (mut i32) (i32.const 0))
 
+  ;; windowsPaths: whether the destination at $p starts with a drive path,
+  ;; where every backslash is a separator. $end must not be before $p.
+  (func $isDriveDest (param $p i32) (param $end i32) (result i32)
+    (local $c i32)
+    (if (i32.or (i32.eqz (i32.and (global.get $ext) (i32.const 8)))
+          (i32.lt_u (i32.sub (local.get $end) (local.get $p)) (i32.const 3)))
+      (then (return (i32.const 0))))
+    (local.set $c (i32.load8_u offset=2 (local.get $p)))
+    (i32.and
+      (i32.and (call $isAlpha (i32.load8_u (local.get $p)))
+        (i32.eq (i32.load8_u offset=1 (local.get $p)) (i32.const ":")))
+      (i32.or (i32.eq (local.get $c) (i32.const "\5c")) (i32.eq (local.get $c) (i32.const "/")))))
+
   ;; a link destination; returns the position after it, or -1
   (func $scanLinkDest (param $p i32) (param $end i32) (result i32)
     (local $i i32)
     (local $c i32)
     (local $depth i32)
+    (local $drive i32)
     (local $w v128)
     (block $fail
       (br_if $fail (i32.ge_u (local.get $p) (local.get $end)))
+      (local.set $drive (call $isDriveDest (local.get $p) (local.get $end)))
       (local.set $i (local.get $p))
       (if (i32.eq (i32.load8_u (local.get $p)) (i32.const "<"))
         (then
@@ -266,9 +281,17 @@
               (br $l)))
           (if (i32.eq (local.get $c) (i32.const "\5c"))
             (then
+              ;; A drive path's backslash is a separator, so it escapes no
+              ;; parenthesis: `C:\app\(group)\page.tsx` keeps `(group)` whole.
+              ;; A `\)` with none open stays an escape, as in `C:\dir\)`.
+              (local.set $c (i32.load8_u offset=1 (local.get $i)))
               (local.set $i (i32.add (local.get $i) (i32.and
                 (i32.lt_u (i32.add (local.get $i) (i32.const 1)) (local.get $end))
-                (call $isAsciiPunct (i32.load8_u offset=1 (local.get $i)))))))
+                (i32.and (call $isAsciiPunct (local.get $c))
+                  (i32.eqz (i32.and (local.get $drive)
+                    (i32.or (i32.eq (local.get $c) (i32.const "("))
+                      (i32.and (i32.eq (local.get $c) (i32.const ")"))
+                        (i32.ne (local.get $depth) (i32.const 0)))))))))))
             (else
               (if (i32.eq (local.get $c) (i32.const "("))
                 (then

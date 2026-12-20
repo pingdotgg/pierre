@@ -43,6 +43,11 @@ void test('windowsPaths keeps the backslashes of drive path destinations', () =>
     html(String.raw`[x](C:\me\.t3\a.png)`),
     '<p><a href="C:%5Cme.t3%5Ca.png">x</a></p>\n'
   );
+  // a separator before a parenthesis escapes nothing, so route groups stay in the link
+  assert.equal(
+    html(String.raw`[p](C:\app\(group)\page.tsx:4) [d](C:\dir\)`, on),
+    '<p><a href="C:%5Capp%5C(group)%5Cpage.tsx:4">p</a> [d](C:\\dir\\)</p>\n'
+  );
   // entity references still decode once
   for (const prefix of ['', '!']) {
     assert.match(
@@ -702,5 +707,22 @@ void test('autolinkBoundaries keeps trailing _/~ and stops at CJK/Arabic punctua
   assert.equal(
     createHtmlSession().render('See https://x.com/dimasike_\n\n', on).html,
     `<p>See ${link('https://x.com/dimasike_')}</p>\n`
+  );
+});
+
+void test('failed TeX searches stop at code and stay local to each closer and paragraph', () => {
+  const md = 'a \\( \\( \\[x\\] `code` \\(y\\) \\[ \\[ \\(z\\)\n\nb \\[w\\]';
+  const result = html(md, { math: true, texDelimiters: true });
+  assert.deepEqual(
+    [...result.matchAll(/<svg [^>]*?aria-label="([^"]*)"/g)].map((m) => m[1]),
+    ['x', 'y', 'z', 'w']
+  );
+});
+
+void test('failed TeX escapes can enter and leave a drive path', () => {
+  const options = { math: true, texDelimiters: true, windowsPaths: true };
+  assert.equal(
+    html('a\\(\\(C:\\(\\[ b\\(\\[ D:\\(\\(', options),
+    '<p>a((C:\\(\\[ b([ D:\\(\\(</p>\n'
   );
 });
