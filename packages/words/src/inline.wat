@@ -140,8 +140,20 @@
       (then (i32.store offset=$M.prev (call $slotAt (local.get $next)) (local.get $prev)))
       (else (global.set $delimTail (local.get $prev)))))
 
+  ;; A failed TeX search rules out only that closer, up to the byte
+  ;; where scanning stopped (a backtick can hide later valid math).
+  (global $parenFailedUntil (mut i32) (i32.const 0))
+  (global $bracketFailedUntil (mut i32) (i32.const 0))
+  (func $resetTexFailures
+    (global.set $parenFailedUntil (i32.const 0))
+    (global.set $bracketFailedUntil (i32.const 0)))
+
   ;; Reset the per-leaf inline state. Completion scans with the same handlers.
   (func $inlineReset
+    (call $resetTexFailures)
+    (global.set $unitDollar (i32.const 0))
+    (global.set $driveChecked (i32.const 0))
+    (global.set $driveMatched (i32.const 0))
     (global.set $noLabelTail (i32.const 0))
     (global.set $literalNeedsEscape (i32.const 0))
     (global.set $markOff (select
@@ -298,6 +310,11 @@
     (if (global.get $autolinkBound)
       (then (call $absorbAutolinkSuffix (local.get $end)))))
 
+  ;; Each query is at a backslash. Within the same word a matched drive
+  ;; stays matched, and a new drive can only start after that backslash.
+  (global $driveChecked (mut i32) (i32.const 0))
+  (global $driveMatched (mut i32) (i32.const 0))
+
   ;; Whether the word before content offset $p, back to the last whitespace,
   ;; ends in a drive path: /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/ (windowsPaths).
   (func $driveWordBefore (param $p i32) (result i32)
@@ -309,6 +326,10 @@
     (local.set $q (local.get $p))
     (block $start
       (loop $back
+        (if (i32.eq (local.get $q) (global.get $driveChecked))
+          (then
+            (if (global.get $driveMatched) (then (return (i32.const 1))))
+            (br $start)))
         (br_if $start (i32.eqz (local.get $q)))
         (local.set $c (i32.load8_u (i32.add (local.get $base) (i32.sub (local.get $q) (i32.const 1)))))
         (if (i32.lt_u (local.get $c) (i32.const 0x80))
@@ -366,7 +387,9 @@
             (if (i32.and (i32.ne (local.get $c) (i32.const 10))
                   (i32.ne (i32.and (global.get $ext) (i32.const 8)) (i32.const 0)))
               (then
-                (if (call $driveWordBefore (local.get $p))
+                (global.set $driveMatched (call $driveWordBefore (local.get $p)))
+                (global.set $driveChecked (i32.add (local.get $p) (i32.const 1)))
+                (if (global.get $driveMatched)
                   (then
                     (global.set $literalNeedsEscape (i32.const 1))
                     (return (i32.add (local.get $p) (i32.const 2)))))))
@@ -529,6 +552,33 @@
     (global.set $scannedBackticks (i32.const 1))
     (i32.const 0))
 
+  ;; Whether a parenthesis is open before content offset $p on its line. Units
+  ;; are short, so only the nearest 100 bytes count.
+  (func $insideParen (param $base i32) (param $p i32) (result i32)
+    (local $c i32)
+    (local $stop i32)
+    (local $closed i32)
+    (local.set $stop (select (i32.sub (local.get $p) (i32.const 100)) (i32.const 0)
+      (i32.gt_s (i32.sub (local.get $p) (i32.const 100)) (i32.const 0))))
+    (block $none
+      (loop $back
+        (br_if $none (i32.le_u (local.get $p) (local.get $stop)))
+        (local.set $p (i32.sub (local.get $p) (i32.const 1)))
+        (local.set $c (i32.load8_u (i32.add (local.get $base) (local.get $p))))
+        (br_if $none (i32.or (i32.eq (local.get $c) (i32.const 10)) (i32.eq (local.get $c) (i32.const 13))))
+        (if (i32.eq (local.get $c) (i32.const ")"))
+          (then (local.set $closed (i32.add (local.get $closed) (i32.const 1)))))
+        (if (i32.eq (local.get $c) (i32.const "("))
+          (then
+            (if (i32.eqz (local.get $closed)) (then (return (i32.const 1))))
+            (local.set $closed (i32.sub (local.get $closed) (i32.const 1)))))
+        (br $back)))
+    (i32.const 0))
+
+  ;; Address of the second `$` of two units. It is text like the first, so it
+  ;; cannot pair with a formula after them.
+  (global $unitDollar (mut i32) (i32.const 0))
+
   ;; Math between `$` or `$$` runs. Like a code span, its content is literal,
   ;; and backslash escapes inside are TeX's. A single `$` follows Pandoc: it
   ;; opens only before a non-space, and the next `$` either closes it, after a
@@ -544,6 +594,10 @@
     (local $brackets i32)
     (local $destination i32)
     (local $tail i32)
+    (local $depth i32)
+    (local $closesOuter i32)
+    (local $outward i32)
+    (local $command i32)
     (global.set $mathAtEnd (i32.const 0))
     (local.set $q (local.get $p))
     (loop $run
@@ -585,6 +639,10 @@
                 (i32.eq (local.get $prev2) (i32.const ":")))))))
         (if (i32.eq (local.get $c) (i32.const "\5c"))
           (then
+            (if (i32.and (i32.lt_u (local.get $i) (local.get $end))
+                  (i32.lt_u (i32.sub (i32.or (i32.load8_u (i32.add (local.get $base) (local.get $i))) (i32.const 32))
+                    (i32.const "a")) (i32.const 26)))
+              (then (local.set $command (i32.const 1))))
             (local.set $i (i32.add (local.get $i) (i32.const 1)))
             (local.set $prev2 (i32.const 0))
             (local.set $prev1 (i32.const 0))
@@ -602,6 +660,10 @@
                   (then
                     (br_if $none (i32.eqz (local.get $brackets)))
                     (local.set $destination (i32.add (local.get $destination) (i32.const 1)))
+                    ;; This skips the `(`, so $depth counts it here. The `]` below
+                    ;; then takes one off, but never below zero.
+                    (local.set $depth (i32.add (local.get $depth)
+                      (i32.add (i32.const 1) (i32.eqz (local.get $depth)))))
                     (local.set $i (i32.add (local.get $i) (i32.const 1)))))
                 (if (local.get $brackets)
                   (then (local.set $brackets (i32.sub (local.get $brackets) (i32.const 1)))))))
@@ -609,7 +671,23 @@
               (then
                 (br_if $none (i32.eq (local.get $c) (i32.const "$")))
                 (local.set $destination (i32.add (local.get $destination)
-                  (i32.sub (i32.eq (local.get $c) (i32.const "(")) (i32.eq (local.get $c) (i32.const ")")))))))))
+                  (i32.sub (i32.eq (local.get $c) (i32.const "(")) (i32.eq (local.get $c) (i32.const ")")))))))
+            ;; Either bracket closes the other, as in $[0,1) \cup (1,2]$.
+            (if (i32.or (i32.eq (local.get $c) (i32.const "(")) (i32.eq (local.get $c) (i32.const "[")))
+              (then (local.set $depth (i32.add (local.get $depth) (i32.const 1)))))
+            (if (i32.or (i32.eq (local.get $c) (i32.const ")")) (i32.eq (local.get $c) (i32.const "]")))
+              (then
+                (if (local.get $depth)
+                  (then (local.set $depth (i32.sub (local.get $depth) (i32.const 1))))
+                  (else
+                    ;; An unmatched `]` opens an outward interval, which the next
+                    ;; `)` closes, as in $]0,1) ∪ (1,2[$. In `[$M])` it does not.
+                    (if (i32.eq (local.get $c) (i32.const "]"))
+                      (then (local.set $outward (i32.const 1)))
+                      (else
+                        (if (i32.or (i32.eqz (local.get $outward)) (i32.eq (local.get $prev1) (i32.const "]")))
+                          (then (local.set $closesOuter (i32.const 1))))
+                        (local.set $outward (i32.const 0))))))))))
         (if (i32.ne (local.get $c) (i32.const "$"))
           (then
             (local.set $prev2 (local.get $prev1))
@@ -635,6 +713,17 @@
             (br_if $none (i32.or (call $isDigit (local.get $c))
               (call $isWhiteCp (call $utf8Before (i32.sub (i32.add (local.get $base) (local.get $i)) (i32.const 1))
                 (i32.add (local.get $base) (local.get $q))))))
+            ;; `($M) | Q4 ($M)` holds two units, not math: the text between them
+            ;; closes a parenthesis from before it and leaves another open. A TeX
+            ;; command makes it math, as in $]0,1) \cup (1,2[$.
+            (if (i32.and (i32.eqz (local.get $command))
+                  (i32.and (local.get $closesOuter) (i32.ne (local.get $depth) (i32.const 0))))
+              (then
+                (if (call $insideParen (local.get $base) (local.get $p))
+                  (then
+                    (global.set $unitDollar (i32.sub (i32.add (local.get $base) (local.get $i)) (i32.const 1)))
+                    (br $none)))))
+            (br_if $none (i32.eq (i32.add (local.get $base) (local.get $p)) (global.get $unitDollar)))
             ;; A price before [routes/$id](...) must not consume the label.
             ;; Inside a link the closing bracket belongs to the outer label,
             ;; even if the math contains a half-open interval such as [0,1).
@@ -688,6 +777,10 @@
     (local.set $open (i32.load8_u offset=1 (i32.add (local.get $base) (local.get $p))))
     (if (i32.and (i32.ne (local.get $open) (i32.const "(")) (i32.ne (local.get $open) (i32.const "[")))
       (then (return (i32.const 0))))
+    (if (i32.lt_u (local.get $p)
+          (select (global.get $parenFailedUntil) (global.get $bracketFailedUntil)
+            (i32.eq (local.get $open) (i32.const "("))))
+      (then (return (i32.const 0))))
     (local.set $i (i32.add (local.get $p) (i32.const 2)))
     (block $none
       (loop $scan
@@ -717,6 +810,9 @@
           (then (local.set $words (i32.const 1))))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $scan)))
+    (if (i32.eq (local.get $open) (i32.const "("))
+      (then (global.set $parenFailedUntil (local.get $i)))
+      (else (global.set $bracketFailedUntil (local.get $i))))
     (i32.const 0))
 
   ;; The tex math at content offset $p becomes a mark: `\(` inline, `\[` display.
@@ -734,6 +830,43 @@
   ;; With texDelimiters, the next `\` or `|` in a table row at or after $p, past math
   ;; spans, whose pipes stay in their cell. Math does not start in a code span.
   (global $cellCodeUntil (mut i32) (i32.const 0))
+  ;; The table row being split: its first cell, the table's column count, and
+  ;; whether every pipe splits it (0 is unknown, 1 no, 2 yes).
+  (global $rowBeg (mut i32) (i32.const 0))
+  (global $rowCols (mut i32) (i32.const 0))
+  (global $rowSplit (mut i32) (i32.const 0))
+  (func $startRow (param $p i32) (param $cols i32)
+    (global.set $rowBeg (local.get $p))
+    (global.set $rowCols (local.get $cols))
+    (global.set $rowSplit (i32.const 0))
+    (global.set $unitDollar (i32.const 0)))
+
+  ;; A `$` pair around a pipe is not math when the row has the table's column
+  ;; count only if each pipe ends a cell: `| Revenue $M | Cost ($M) |` has two
+  ;; cells in a table of two, and `| $|x|$ |` has one in a table of one.
+  (func $pipesSplitRow (param $end i32) (result i32)
+    (local $p i32)
+    (local $n i32)
+    (if (i32.eqz (global.get $rowSplit))
+      (then
+        (local.set $p (global.get $rowBeg))
+        (block $done
+          (loop $cell
+            (br_if $done (i32.ge_u (local.get $p) (local.get $end)))
+            (local.set $n (i32.add (local.get $n) (i32.const 1)))
+            (loop $byte
+              (local.set $p (call $findCellBoundary (local.get $p) (local.get $end)))
+              (br_if $done (i32.ge_u (local.get $p) (local.get $end)))
+              (if (i32.eq (i32.load8_u (local.get $p)) (i32.const "\5c"))
+                (then
+                  (local.set $p (i32.add (local.get $p) (i32.const 2)))
+                  (br $byte))))
+            (local.set $p (call $skipSpace (i32.add (local.get $p) (i32.const 1)) (local.get $end)))
+            (br $cell)))
+        (global.set $rowSplit (i32.add (i32.const 1)
+          (i32.eq (local.get $n) (global.get $rowCols))))))
+    (i32.eq (global.get $rowSplit) (i32.const 2)))
+
   (func $cellBoundaryMath (param $p i32) (param $end i32) (result i32)
     (local $c i32)
     (local $q i32)
@@ -802,6 +935,12 @@
               (i32.ge_u (local.get $p) (global.get $cellCodeUntil)))
           (then
             (local.set $q (call $dollarMath (i32.const 0) (local.get $p) (local.get $end)))
+            (if (i32.eq (i32.sub (global.get $mathRun) (local.get $p)) (i32.const 1))
+              (then
+                (if (i32.lt_u (call $findByte (local.get $p) (local.get $q) (i32.const "|")) (local.get $q))
+                  (then
+                    (if (call $pipesSplitRow (local.get $end))
+                      (then (local.set $q (i32.const 0))))))))
             (local.set $p (select (local.get $q) (global.get $mathRun) (local.get $q)))
             (br $l)))
         (local.set $p (i32.add (local.get $p) (i32.const 1)))

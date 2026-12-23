@@ -589,6 +589,63 @@ void test('texDelimiters handles blank lines, unclosed blocks, shell vars, code,
   );
   assert.match(linkMathTable, /<td>y\$<\/td>/);
   assert.equal(linkMathTable.match(/<svg /g)?.length, 1);
+  // Two units in parentheses are not a formula, in a table row or in prose.
+  for (const unit of ['$M', '$', '$/mo', 'US$M']) {
+    const units = html(
+      `| Region | Q3 (${unit}) | Q4 (${unit}) |\n|---|--:|--:|\n| EMEA | 18 (${unit}) | 21 (${unit}) |`,
+      on
+    );
+    assert.equal(units.match(/<th[ >]/g)?.length, 3);
+    assert.equal(units.match(/<td[ >]/g)?.length, 3);
+    assert.doesNotMatch(units, /<svg /);
+  }
+  assert.doesNotMatch(html('From Q3 ($M) to Q4 ($M).', on), /<svg /);
+  // Half-open intervals close and open brackets of their own.
+  assert.equal(
+    html('$[0,1)$ and $[0,1) \\cup (1,2]$ and ($x$)', on).match(/<svg /g)
+      ?.length,
+    3
+  );
+  // A TeX command marks math whatever its brackets do.
+  for (const union of [
+    '$]0,1) \\cup (1,2[$',
+    '$\\lbrack0,1) \\cup (1,2\\rbrack$',
+  ]) {
+    assert.match(html(union, on), /<svg /);
+  }
+  // An interval union without a TeX command, bare and in parentheses.
+  for (const union of ['$]0,1) ∪ (1,2[$', '($]0,1) ∪ (1,2[$)', '$0,1) ∪ (1,2$']) {
+    assert.match(html(union, on), /<svg /);
+  }
+  assert.doesNotMatch(html('| ([$M]) | ([$M]) |\n|---|---|', on), /<svg /);
+  // A rejected pair leaves neither `$` to pair with a later formula.
+  const later = html('Revenue ($M) minus cost ($M): **$R-C$**', on);
+  assert.equal(later.match(/<svg /g)?.length, 1);
+  assert.match(later, /aria-label="R-C"/);
+  // Each pipe ends a cell when the row then has the table's column count.
+  for (const units of [
+    '| Revenue $M | Cost ($M) |',
+    '| Revenue ($M) | Price US$ |',
+    '| $/mo | Cost ($) |',
+    '| Q3 [$M] | Q4 [$M] |',
+  ]) {
+    const table = html(`${units}\n|---|---|\n${units}`, on);
+    assert.equal(table.match(/<t[hd][ >]/g)?.length, 4);
+    assert.doesNotMatch(table, /<svg /);
+  }
+  const bars = '| $|x|$ | $P(A|B)$ |';
+  assert.equal(
+    html(`${bars}\n|---|---|\n${bars}`, on).match(/<svg /g)?.length,
+    4
+  );
+  // A parenthesis right after `]` counts as open.
+  for (const call of [
+    '$f[0](x) + [0,1[$',
+    '$[0,1)](x) + [0,1[$',
+    '$[a](b) (c$',
+  ]) {
+    assert.match(html(call, on), /<svg /);
+  }
   // Control bytes inside math do not trap with an out-of-bounds table load.
   for (const byte of ['\u0001', '\u0007', '\u001b', '\u001f']) {
     assert.match(html(`Pasted: $a${byte}b + c$`, on), /<svg /);
@@ -702,5 +759,22 @@ void test('autolinkBoundaries keeps trailing _/~ and stops at CJK/Arabic punctua
   assert.equal(
     createHtmlSession().render('See https://x.com/dimasike_\n\n', on).html,
     `<p>See ${link('https://x.com/dimasike_')}</p>\n`
+  );
+});
+
+void test('failed TeX searches stop at code and stay local to each closer and paragraph', () => {
+  const md = 'a \\( \\( \\[x\\] `code` \\(y\\) \\[ \\[ \\(z\\)\n\nb \\[w\\]';
+  const result = html(md, { math: true, texDelimiters: true });
+  assert.deepEqual(
+    [...result.matchAll(/<svg [^>]*?aria-label="([^"]*)"/g)].map((m) => m[1]),
+    ['x', 'y', 'z', 'w']
+  );
+});
+
+void test('failed TeX escapes can enter and leave a drive path', () => {
+  const options = { math: true, texDelimiters: true, windowsPaths: true };
+  assert.equal(
+    html('a\\(\\(C:\\(\\[ b\\(\\[ D:\\(\\(', options),
+    '<p>a((C:\\(\\[ b([ D:\\(\\(</p>\n'
   );
 });
