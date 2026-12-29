@@ -148,9 +148,18 @@
     (global.set $parenFailedUntil (i32.const 0))
     (global.set $bracketFailedUntil (i32.const 0)))
 
+  ;; Cached state from the last failed directive label search in this inline run
+  ;; (all positions are content-relative so scratch growth cannot stale them).
+  (global $dirFailActive (mut i32) (i32.const 0))
+  (global $dirFailPos (mut i32) (i32.const 0))
+  (global $dirFailDepth (mut i32) (i32.const 0))
+  (global $dirFailMinClose (mut i32) (i32.const 0))
+  (global $dirFailLastClose (mut i32) (i32.const -1))
+
   ;; Reset the per-leaf inline state. Completion scans with the same handlers.
   (func $inlineReset
     (call $resetTexFailures)
+    (global.set $dirFailActive (i32.const 0))
     (global.set $driveChecked (i32.const 0))
     (global.set $driveMatched (i32.const 0))
     (global.set $noLabelTail (i32.const 0))
@@ -1125,6 +1134,71 @@
     (global.set $bracketSp (i32.add (global.get $bracketSp) (i32.const 1)))
     (local.get $end))
 
+  ;; Whether the `[` at content offset $q in [$base, $base + $end) has a
+  ;; matching `]` (same rules as $labelClose), caching failed searches across
+  ;; the inline run so repeated unclosed directive labels fail fast.
+  (func $dirLabelClose (param $base i32) (param $q i32) (param $end i32) (result i32)
+    (local $pos i32)
+    (local $depth i32)
+    (local $minClose i32)
+    (local $lastClose i32)
+    (local $c i32)
+    (if (global.get $dirFailActive)
+      (then
+        (if (i32.gt_s (local.get $q) (global.get $dirFailLastClose))
+          (then (return (i32.const 0))))
+        (if (i32.ge_u (local.get $q) (global.get $dirFailPos))
+          (then
+            (local.set $pos (global.get $dirFailPos))
+            (local.set $depth (global.get $dirFailDepth))
+            (block $caughtUp
+              (loop $adv
+                (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+                (br_if $caughtUp (i32.ge_u (local.get $pos) (local.get $q)))
+                (local.set $c (i32.load8_u (i32.add (local.get $base) (local.get $pos))))
+                (if (i32.eq (local.get $c) (i32.const "\5c"))
+                  (then
+                    (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+                    (br $adv)))
+                (if (i32.eq (local.get $c) (i32.const "["))
+                  (then (local.set $depth (i32.add (local.get $depth) (i32.const 1)))))
+                (if (i32.eq (local.get $c) (i32.const "]"))
+                  (then (local.set $depth (i32.sub (local.get $depth) (i32.const 1)))))
+                (br $adv)))
+            (global.set $dirFailPos (local.get $q))
+            (global.set $dirFailDepth (i32.add (local.get $depth) (i32.const 1)))
+            (if (i32.lt_s (local.get $depth) (global.get $dirFailMinClose))
+              (then (return (i32.const 0))))))))
+    (local.set $pos (local.get $q))
+    (local.set $depth (i32.const 0))
+    (local.set $minClose (i32.const 0x7fffffff))
+    (local.set $lastClose (i32.const -1))
+    (block $none
+      (loop $l
+        (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+        (br_if $none (i32.ge_u (local.get $pos) (local.get $end)))
+        (local.set $c (i32.load8_u (i32.add (local.get $base) (local.get $pos))))
+        (if (i32.eq (local.get $c) (i32.const "\5c"))
+          (then
+            (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+            (br $l)))
+        (if (i32.eq (local.get $c) (i32.const "["))
+          (then (local.set $depth (i32.add (local.get $depth) (i32.const 1)))))
+        (if (i32.eq (local.get $c) (i32.const "]"))
+          (then
+            (if (i32.eqz (local.get $depth)) (then (return (i32.const 1))))
+            (local.set $depth (i32.sub (local.get $depth) (i32.const 1)))
+            (local.set $lastClose (local.get $pos))
+            (if (i32.lt_s (local.get $depth) (local.get $minClose))
+              (then (local.set $minClose (local.get $depth))))))
+        (br $l)))
+    (global.set $dirFailActive (i32.const 1))
+    (global.set $dirFailPos (local.get $q))
+    (global.set $dirFailDepth (i32.const 0))
+    (global.set $dirFailMinClose (local.get $minClose))
+    (global.set $dirFailLastClose (local.get $lastClose))
+    (i32.const 0))
+
   ;; A text directive at the colon at $p (directives, extension bit 6): a
   ;; listed name, then a label, attributes, or neither. A label opens a
   ;; bracket of kind 2, which links do not deactivate.
@@ -1149,7 +1223,7 @@
       (i32.lt_u (local.get $q) (local.get $end))))
     (if (i32.eq (local.get $c) (i32.const "["))
       (then
-        (if (call $labelClose (i32.add (local.get $base) (local.get $q)) (i32.add (local.get $base) (local.get $end)))
+        (if (call $dirLabelClose (local.get $base) (local.get $q) (local.get $end))
           (then
             (local.set $t (i32.add (local.get $q) (i32.const 1)))
             (local.set $i (call $markNew (enum.get $Mk.bracket) (local.get $p) (local.get $t) (i32.const 0)))

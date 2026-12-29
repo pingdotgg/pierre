@@ -721,3 +721,57 @@ void test('failed TeX escapes can enter and leave a drive path', () => {
     '<p>a((C:\\(\\[ b([ D:\\(\\(</p>\n'
   );
 });
+
+void test('leadingWhitespace keeps many indented lines across blocks', () => {
+  const ws = (s: string) => `<span data-leading-whitespace="">${s}</span>`;
+  const md = [
+    'Intro',
+    '  one',
+    '    two',
+    '      three',
+    '',
+    '- item',
+    '      indented in list',
+    '-  second',
+    '        deeper',
+    '',
+    '> quoted',
+    '>    quoted indented',
+    '',
+    'Closing',
+    '  alpha',
+    '\tbeta',
+    ' a',
+  ].join('\n');
+  assert.equal(
+    html(md, { leadingWhitespace: true }),
+    '<p>Intro\n' +
+      `${ws('  ')}one\n${ws('    ')}two\n${ws('      ')}three</p>\n` +
+      '<ul>\n' +
+      `<li>item\n${ws('    ')}indented in list</li>\n` +
+      `<li>second\n${ws('     ')}deeper</li>\n` +
+      '</ul>\n' +
+      `<blockquote>\n<p>quoted\n${ws('   ')}quoted indented</p>\n</blockquote>\n` +
+      `<p>Closing\n${ws('  ')}alpha\n${ws('\t')}beta\n${ws(' ')}a</p>\n`
+  );
+});
+
+void test('directives keep rendering after unclosed labels', () => {
+  const on = { directives: ['codex-file-citation', 'codex-followup'] };
+  const leaf = (name: string, attrs = '{}', body = '') =>
+    `<span data-directive="${name}" data-attributes="${attrs}">${body}</span>`;
+  assert.equal(
+    html(
+      ':codex-file-citation[a :codex-file-citation[b :codex-followup[c ' +
+        ':codex-file-citation[ open\nthen :codex-followup[**done**] and ' +
+        ':codex-file-citation[late]{path="/a"}.',
+      on
+    ),
+    '<p>' +
+      `${leaf('codex-file-citation')}[a ${leaf('codex-file-citation')}[b ` +
+      `${leaf('codex-followup')}[c ${leaf('codex-file-citation')}[ open\n` +
+      `then ${leaf('codex-followup', '{}', '<strong>done</strong>')} and ` +
+      leaf('codex-file-citation', '{&quot;path&quot;:&quot;/a&quot;}', 'late') +
+      '.</p>\n'
+  );
+});
