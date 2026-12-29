@@ -61,7 +61,8 @@
     (if (i32.eq (global.get $leaf) (enum.get $Blk.table))
       (then
         (local.set $missing (i32.sub (i32.load offset=8 (local.get $r))
-          (call $countRowCells (local.get $beg) (global.get $lineEnd))))
+          (call $countRowCells (local.get $beg) (global.get $lineEnd)
+            (i32.load offset=8 (local.get $r)))))
         (if (i32.gt_s (local.get $missing) (i32.const 0))
           (then (global.set $tableAutoCells
             (i32.add (global.get $tableAutoCells) (local.get $missing)))))))
@@ -1031,7 +1032,7 @@
         (local.set $tableEnd (call $trimSpaceBack
           (call $lineEndOf (local.get $tableLine)) (local.get $tableBeg)))
         (br_if $stop (i32.ne
-          (call $countRowCells (local.get $tableBeg) (local.get $tableEnd))
+          (call $countRowCells (local.get $tableBeg) (local.get $tableEnd) (local.get $tableCols))
           (local.get $tableCols)))
         ;; The header leaves the paragraph, which closes with what remains.
         (i32.store offset=$R.nLines (global.get $leafRec)

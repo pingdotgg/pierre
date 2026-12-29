@@ -670,8 +670,8 @@
     (local.get $cols))
 
   ;; the number of cells the line [$beg,$end) parses into, or 0 when it is not
-  ;; a table row
-  (func $countRowCells (param $beg i32) (param $end i32) (result i32)
+  ;; a table row, in a table of $cols columns
+  (func $countRowCells (param $beg i32) (param $end i32) (param $cols i32) (result i32)
     (local $p i32)
     (local $cellStart i32)
     (local $n i32)
@@ -680,6 +680,7 @@
     (if (i32.and (i32.lt_u (local.get $p) (local.get $end))
           (i32.eq (i32.load8_u (local.get $p)) (i32.const "|")))
       (then (local.set $p (call $skipSpace (i32.add (local.get $p) (i32.const 1)) (local.get $end)))))
+    (call $startRow (local.get $p) (local.get $cols))
     (block $done
       (loop $cell
         (br_if $done (i32.ge_u (local.get $p) (local.get $end)))

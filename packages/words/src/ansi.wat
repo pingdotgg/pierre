@@ -567,6 +567,7 @@
                 (then
                   (local.set $p
                     (call $skipSpace (i32.add (local.get $p) (i32.const 1)) (local.get $end)))))))
+          (call $startRow (local.get $p) (local.get $cols))
           (if (local.get $pass) (then (call $ansiIndent)))
           (local.set $i (i32.const 0))
           (block $cellsDone

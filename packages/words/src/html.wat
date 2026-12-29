@@ -335,6 +335,7 @@
           (then
             (local.set $p
               (call $skipSpace (i32.add (local.get $p) (i32.const 1)) (local.get $end)))))))
+    (call $startRow (local.get $p) (local.get $cols))
     (out.str "<tr>\n")
     (if (global.get $fmt) (then (call $mark (i32.const 2) (i32.const 1))))
     (block $done
