@@ -967,6 +967,7 @@
     (global.set $cellUnescapePipe (i32.const 0))
     (block $done
       (br_if $done (i32.ge_u (local.get $p) (local.get $end)))
+      (call $resetTexFailures)
       (local.set $start (local.get $p))
       (block $cellDone
         (loop $byte

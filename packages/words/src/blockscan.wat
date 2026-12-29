@@ -683,6 +683,7 @@
     (block $done
       (loop $cell
         (br_if $done (i32.ge_u (local.get $p) (local.get $end)))
+        (call $resetTexFailures)
         (local.set $cellStart (local.get $p))
         (block $cellDone
           (loop $byte

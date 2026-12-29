@@ -140,8 +140,19 @@
       (then (i32.store offset=$M.prev (call $slotAt (local.get $next)) (local.get $prev)))
       (else (global.set $delimTail (local.get $prev)))))
 
+  ;; A failed TeX search rules out only that closer, up to the byte
+  ;; where scanning stopped (a backtick can hide later valid math).
+  (global $parenFailedUntil (mut i32) (i32.const 0))
+  (global $bracketFailedUntil (mut i32) (i32.const 0))
+  (func $resetTexFailures
+    (global.set $parenFailedUntil (i32.const 0))
+    (global.set $bracketFailedUntil (i32.const 0)))
+
   ;; Reset the per-leaf inline state. Completion scans with the same handlers.
   (func $inlineReset
+    (call $resetTexFailures)
+    (global.set $driveChecked (i32.const 0))
+    (global.set $driveMatched (i32.const 0))
     (global.set $noLabelTail (i32.const 0))
     (global.set $literalNeedsEscape (i32.const 0))
     (global.set $markOff (select
@@ -298,6 +309,11 @@
     (if (global.get $autolinkBound)
       (then (call $absorbAutolinkSuffix (local.get $end)))))
 
+  ;; Each query is at a backslash. Within the same word a matched drive
+  ;; stays matched, and a new drive can only start after that backslash.
+  (global $driveChecked (mut i32) (i32.const 0))
+  (global $driveMatched (mut i32) (i32.const 0))
+
   ;; Whether the word before content offset $p, back to the last whitespace,
   ;; ends in a drive path: /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/ (windowsPaths).
   (func $driveWordBefore (param $p i32) (result i32)
@@ -309,6 +325,10 @@
     (local.set $q (local.get $p))
     (block $start
       (loop $back
+        (if (i32.eq (local.get $q) (global.get $driveChecked))
+          (then
+            (if (global.get $driveMatched) (then (return (i32.const 1))))
+            (br $start)))
         (br_if $start (i32.eqz (local.get $q)))
         (local.set $c (i32.load8_u (i32.add (local.get $base) (i32.sub (local.get $q) (i32.const 1)))))
         (if (i32.lt_u (local.get $c) (i32.const 0x80))
@@ -366,7 +386,9 @@
             (if (i32.and (i32.ne (local.get $c) (i32.const 10))
                   (i32.ne (i32.and (global.get $ext) (i32.const 8)) (i32.const 0)))
               (then
-                (if (call $driveWordBefore (local.get $p))
+                (global.set $driveMatched (call $driveWordBefore (local.get $p)))
+                (global.set $driveChecked (i32.add (local.get $p) (i32.const 1)))
+                (if (global.get $driveMatched)
                   (then
                     (global.set $literalNeedsEscape (i32.const 1))
                     (return (i32.add (local.get $p) (i32.const 2)))))))
@@ -688,6 +710,10 @@
     (local.set $open (i32.load8_u offset=1 (i32.add (local.get $base) (local.get $p))))
     (if (i32.and (i32.ne (local.get $open) (i32.const "(")) (i32.ne (local.get $open) (i32.const "[")))
       (then (return (i32.const 0))))
+    (if (i32.lt_u (local.get $p)
+          (select (global.get $parenFailedUntil) (global.get $bracketFailedUntil)
+            (i32.eq (local.get $open) (i32.const "("))))
+      (then (return (i32.const 0))))
     (local.set $i (i32.add (local.get $p) (i32.const 2)))
     (block $none
       (loop $scan
@@ -717,6 +743,9 @@
           (then (local.set $words (i32.const 1))))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $scan)))
+    (if (i32.eq (local.get $open) (i32.const "("))
+      (then (global.set $parenFailedUntil (local.get $i)))
+      (else (global.set $bracketFailedUntil (local.get $i))))
     (i32.const 0))
 
   ;; The tex math at content offset $p becomes a mark: `\(` inline, `\[` display.
