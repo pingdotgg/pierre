@@ -43,6 +43,11 @@ void test('windowsPaths keeps the backslashes of drive path destinations', () =>
     html(String.raw`[x](C:\me\.t3\a.png)`),
     '<p><a href="C:%5Cme.t3%5Ca.png">x</a></p>\n'
   );
+  // a separator before a parenthesis escapes nothing, so route groups stay in the link
+  assert.equal(
+    html(String.raw`[p](C:\app\(group)\page.tsx:4) [d](C:\dir\)`, on),
+    '<p><a href="C:%5Capp%5C(group)%5Cpage.tsx:4">p</a> [d](C:\\dir\\)</p>\n'
+  );
   // entity references still decode once
   for (const prefix of ['', '!']) {
     assert.match(
